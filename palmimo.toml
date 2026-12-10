@@ -1,0 +1,16 @@
+schema = 1
+
+name = "pal-nurse"
+
+description = "Bedside companion for night-shift nurses: notices changes in a patient, listens to the patient's own words, conveys them to the nurse with a priority, and logs everything. pal never diagnoses; final judgment belongs to the nurse and the doctor. Current build runs dry-run (scripted observations) until the camera/microphone wiring is verified on the device."
+
+command = ["pal-nurse", "--interval", "{interval}"]
+
+devices = []
+
+[params.interval]
+type = "int"
+default = 10
+min = 1
+max = 3600
+description = "Seconds between check-in cycles. 10s suits a demo; a real bedside would use minutes."
