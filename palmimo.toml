@@ -2,7 +2,7 @@ schema = 1
 
 name = "pal-nurse"
 
-description = "Bedside companion for night-shift nurses: notices changes in a patient, listens to the patient's own words, conveys them to the nurse with a priority, and logs everything. pal never diagnoses; final judgment belongs to the nurse and the doctor. Current build runs dry-run (scripted observations) until the camera/microphone wiring is verified on the device."
+description = "Bedside companion for night-shift nurses: notices changes in a patient, listens to the patient's own words, and conveys them to the nurse with a priority. pal never diagnoses."
 
 command = ["pal-nurse", "--interval", "{interval}"]
 
