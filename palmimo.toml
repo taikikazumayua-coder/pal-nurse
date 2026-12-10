@@ -6,7 +6,22 @@ description = "Bedside companion for night-shift nurses: notices changes in a pa
 
 command = ["pal-nurse", "--interval", "{interval}", "{hardware}"]
 
-devices = ["motor_display"]
+devices = ["motor_display", "camera", "audio"]
+
+[env.OPENAI_API_KEY]
+description = "API key for the model that classifies facial expressions and transcribes the patient's replies. Any OpenAI-compatible endpoint works; see PAL_NURSE_API_BASE."
+
+[env.PAL_NURSE_API_BASE]
+required = false
+description = "Base URL of an OpenAI-compatible API (default https://api.openai.com/v1). Set this to use a different provider or a self-hosted model."
+
+[env.PAL_NURSE_VLM_MODEL]
+required = false
+description = "Vision model for facial-expression classification (default gpt-4o-mini). It returns a category only, never a medical reading."
+
+[env.PAL_NURSE_STT_MODEL]
+required = false
+description = "Speech-to-text model for the patient's replies (default whisper-1)."
 
 [params.interval]
 type = "int"
@@ -19,4 +34,4 @@ description = "Seconds between check-in cycles. 10s suits a demo; a real bedside
 type = "bool"
 default = true
 flag = "--hardware"
-description = "Drive the real robot body (motion only in v0.2; senses stay scripted)."
+description = "Drive the real robot with live camera and microphone. Turn off for a scripted dry-run."

@@ -60,26 +60,72 @@ class MockPal:
         return Observation(expression="CALM", reply_text="大丈夫です")
 
 
-class PalmimoPal:
-    """The real Palmimo body (runs on the DevKit / its host only).
+def _frame_to_jpeg(frame) -> bytes | None:
+    """Encode a camera frame as JPEG bytes, tolerating common frame types."""
+    if frame is None:
+        return None
+    if isinstance(frame, (bytes, bytearray)):
+        return bytes(frame)
+    try:  # numpy-style array (what HeadCamera returns with the vision extra)
+        import cv2
 
-    v0.2 scope: MOTION ONLY, following the official teleop app's wiring
-    (palmimo-apps/teleop): probe a `DynamixelDriver`, hand it to the
-    `Palmimo` facade, `connect()`, and drive motions through a `step()`
-    loop. The face display and speaker are not attached yet, so
-    `set_face` is best-effort and `speak` is performed as a nod + wave
-    gesture until the speaker wiring lands. `observe()` still raises:
-    the senses (camera/microphone) are the next step, and guessing at a
-    patient's state is not acceptable. Use `BodyPal` to pair this body
-    with scripted senses.
+        ok, buffer = cv2.imencode(".jpg", frame)
+        return buffer.tobytes() if ok else None
+    except Exception:
+        pass
+    try:  # PIL-style image
+        import io
+
+        buffer = io.BytesIO()
+        frame.save(buffer, format="JPEG")
+        return buffer.getvalue()
+    except Exception:
+        return None
+
+
+class PalmimoPal:
+    """The real Palmimo, fully wired (v1.0, the final form).
+
+    Peripheral construction follows the SDK's own companion example:
+    servo driver (probed first, per the teleop app), face display,
+    speaker with the Piper TTS engine (Japanese), head camera, and the
+    echo-cancelled microphone stream, all handed to the `Palmimo`
+    facade; `connect()` is all-or-nothing across them.
+
+    - `speak` nods once as an attention cue, then speaks for real and
+      waits for the utterance to finish.
+    - `observe` reads one camera frame and asks the configured model
+      for a facial-expression CATEGORY only (never a medical reading),
+      then records the patient's reply for `listen_seconds` and
+      transcribes it. Model failures degrade to "no observation" with a
+      log line; they never crash the loop.
+    - `monitor_alarm` stays False: no bedside-monitor integration
+      exists yet, and pal must not invent one.
     """
 
-    def __init__(self, fps: int = 60) -> None:
-        """Probe the servo bus and connect the facade to it."""
+    def __init__(self, fps: int = 60, listen_seconds: float = 6.0) -> None:
+        """Build the full peripheral set and connect the facade."""
         import time
 
-        from palmimo_sdk import DynamixelDriver, Palmimo
+        from palmimo_sdk import (
+            DynamixelDriver,
+            FaceDisplay,
+            HeadCamera,
+            MicStream,
+            Palmimo,
+            PiperEngine,
+            Speaker,
+            SpeakerConfig,
+        )
 
+        from pal_nurse.llm import LlmConfig
+
+        self._llm = LlmConfig()
+        if not self._llm.configured:
+            raise RuntimeError(
+                "No LLM API key: set OPENAI_API_KEY (or PAL_NURSE_API_KEY) "
+                "in the Portal environment screen before starting pal-nurse."
+            )
         driver = None
         for attempt in range(3):
             probe = DynamixelDriver(port=None)
@@ -94,7 +140,16 @@ class PalmimoPal:
         if driver is None:
             raise RuntimeError("servo bus not available after 3 probe attempts")
         self._fps = fps
-        self._robot = Palmimo(driver=driver)
+        self._listen_seconds = listen_seconds
+        self._camera = HeadCamera()
+        self._mic = MicStream()
+        self._robot = Palmimo(
+            driver=driver,
+            display=FaceDisplay(),
+            speaker=Speaker(SpeakerConfig(lang="ja"), engine=PiperEngine()),
+            camera=self._camera,
+            mic=self._mic,
+        )
         self._robot.connect()
 
     def _step_for(self, seconds: float) -> None:
@@ -116,24 +171,66 @@ class PalmimoPal:
         self._step_for(0.5)
 
     def set_face(self, expression: str) -> None:
-        """Best-effort face expression (display wiring is not attached yet)."""
+        """Show an expression on the face display (best-effort)."""
         try:
             self._robot.set_expression(expression.lower())
         except Exception:
-            pass  # No display attached in v0.2; motion is the deliverable.
+            pass
 
     def speak(self, text: str) -> None:
-        """Perform the check-in as a nod + wave (speaker lands next)."""
+        """Nod as an attention cue, then speak and wait for the utterance."""
         self._robot.nod()
-        self._step_for(1.5)
-        self._robot.wave()
-        self._step_for(2.0)
+        self._step_for(1.2)
         self._robot.stop()
-        self._step_for(0.5)
+        handle = self._robot.say(text, lang="ja")
+        if handle is not None:
+            try:
+                handle.join()
+            except Exception:
+                pass
 
     def observe(self) -> Observation:
-        """Not wired in v0.2: the senses are the next step."""
-        raise NotImplementedError("senses (camera/mic) are the next step")
+        """Look at the patient and listen for a reply.
+
+        The camera frame is classified into an expression category by
+        the configured model; the microphone records one reply window,
+        transcribed by the configured speech model. Either sense failing
+        degrades to "unknown" rather than a guessed state.
+        """
+        from pal_nurse import llm
+
+        expression: str | None = None
+        try:
+            ok, frame = self._camera.read()
+        except Exception as exc:
+            print(f"[pal-nurse] camera read failed: {exc}", flush=True)
+            ok, frame = False, None
+        if ok:
+            jpeg = _frame_to_jpeg(frame)
+            if jpeg is not None:
+                category = llm.classify_expression(self._llm, jpeg)
+                if category and category != "NONE":
+                    expression = category
+
+        reply_text: str | None = None
+        responded = True  # A capture failure must not read as "no response".
+        try:
+            wav = self._mic.record(self._listen_seconds)
+        except Exception as exc:
+            print(f"[pal-nurse] mic record failed: {exc}", flush=True)
+            wav = None
+        if wav:
+            text = llm.transcribe(self._llm, wav)
+            if text is not None:
+                reply_text = text or None
+                responded = bool(text)
+        return Observation(
+            expression=expression,
+            reply_text=reply_text,
+            responded=responded,
+            monitor_alarm=False,
+            notes="live observation (camera + microphone)",
+        )
 
     def close(self) -> None:
         """Stop, settle, and park the robot."""

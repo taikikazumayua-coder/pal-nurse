@@ -13,7 +13,7 @@ from pathlib import Path
 from pal_nurse.events import EventLog
 from pal_nurse.monitor import Monitor
 from pal_nurse.notify import ConsoleNotifier
-from pal_nurse.pal import BodyPal, MockPal, PalmimoPal
+from pal_nurse.pal import MockPal, PalmimoPal
 from pal_nurse.triage import Observation
 
 # The four verification scenarios, cycled until stopped.
@@ -49,15 +49,13 @@ def main() -> None:
 
     script = SCENARIO_CYCLE * (args.cycles // len(SCENARIO_CYCLE) + 1)
     senses = MockPal(script[: args.cycles] if args.cycles else SCENARIO_CYCLE * 1000)
-    pal: MockPal | BodyPal = (
-        BodyPal(PalmimoPal(), senses) if args.hardware else senses
-    )
+    pal: MockPal | PalmimoPal = PalmimoPal() if args.hardware else senses
     log = EventLog(Path("logs/events.jsonl"))
     monitor = Monitor(pal, ConsoleNotifier(), log, interval_sec=float(args.interval))
     try:
         monitor.run(cycles=args.cycles if args.cycles else None)
     finally:
-        if isinstance(pal, BodyPal):
+        if isinstance(pal, PalmimoPal):
             pal.close()
 
 

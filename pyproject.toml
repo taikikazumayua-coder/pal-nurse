@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "pal: a bedside companion that notices, listens, conveys, and prioritizes for night-shift nurses. Prototype (dry-run first)."
 requires-python = ">=3.12"
 dependencies = [
-    "palmimo-sdk[hardware]>=0.1.3,<0.2",
+    "palmimo-sdk[hardware,face,speech,vision,voice]>=0.1.3,<0.2",
 ]
 
 # On the Raspberry Pi / DevKit host, install the real SDK instead of the mock:
