@@ -9,11 +9,16 @@ Used for exactly two narrow jobs:
 Configuration comes from the environment (set in the Portal's env
 screen, never committed):
 
-- ``OPENAI_API_KEY`` (or ``PAL_NURSE_API_KEY``): the API key.
-- ``PAL_NURSE_API_BASE``: base URL, default ``https://api.openai.com/v1``.
-  Any OpenAI-compatible endpoint works, including a self-hosted one.
-- ``PAL_NURSE_VLM_MODEL``: default ``gpt-4o-mini``.
-- ``PAL_NURSE_STT_MODEL``: default ``whisper-1``.
+- ``SAKANA_API_KEY`` (or ``PAL_NURSE_API_KEY`` / ``OPENAI_API_KEY``):
+  the API key.
+- ``PAL_NURSE_API_BASE``: base URL, default ``https://api.sakana.ai/v1``
+  (Sakana AI, OpenAI-compatible). Any OpenAI-compatible endpoint works.
+- ``PAL_NURSE_VLM_MODEL``: default ``sakana-namazu``. NAMAZU accepts
+  image input, so it can classify facial expressions.
+- ``PAL_NURSE_STT_MODEL``: default ``whisper-1``. NAMAZU does NOT accept
+  audio input, so with the Sakana endpoint transcription stays off
+  (set this to an empty value to silence the attempts); point the base
+  at an endpoint with a speech model to enable it.
 
 Every call fails soft: an unreachable or incapable model returns None
 and logs one line, so the monitor loop (and the robot's body) keeps
@@ -49,13 +54,15 @@ class LlmConfig:
 
     def __init__(self) -> None:
         """Read settings from the environment."""
-        self.api_key = os.environ.get("PAL_NURSE_API_KEY") or os.environ.get(
-            "OPENAI_API_KEY"
+        self.api_key = (
+            os.environ.get("PAL_NURSE_API_KEY")
+            or os.environ.get("SAKANA_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
         )
         self.api_base = os.environ.get(
-            "PAL_NURSE_API_BASE", "https://api.openai.com/v1"
+            "PAL_NURSE_API_BASE", "https://api.sakana.ai/v1"
         ).rstrip("/")
-        self.vlm_model = os.environ.get("PAL_NURSE_VLM_MODEL", "gpt-4o-mini")
+        self.vlm_model = os.environ.get("PAL_NURSE_VLM_MODEL", "sakana-namazu")
         self.stt_model = os.environ.get("PAL_NURSE_STT_MODEL", "whisper-1")
 
     @property
@@ -117,8 +124,11 @@ def transcribe(config: LlmConfig, wav: bytes, timeout: float = 30.0) -> str | No
     """Transcribe a WAV reply (Japanese) to text.
 
     Returns:
-        The transcript (possibly empty), or None when the call failed.
+        The transcript (possibly empty), or None when the call failed or
+        no speech model is configured (empty PAL_NURSE_STT_MODEL).
     """
+    if not config.stt_model:
+        return None
     boundary = "palnurse" + uuid.uuid4().hex
     parts = []
 
@@ -157,6 +167,43 @@ def transcribe(config: LlmConfig, wav: bytes, timeout: float = 30.0) -> str | No
         with urllib.request.urlopen(request, timeout=timeout) as response:
             result = json.loads(response.read().decode("utf-8"))
         return str(result.get("text", "")).strip()
+    except Exception as exc:
+        print(
+            f"[pal-nurse] transcription endpoint failed ({exc}); "
+            "falling back to chat audio input",
+            flush=True,
+        )
+    # Fallback for OpenAI-compatible endpoints without a transcription
+    # route (e.g. Gemini's): send the audio as a chat input part.
+    payload = {
+        "model": config.stt_model,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": (
+                            "この音声をそのまま文字起こししてください。"
+                            "文字起こしした文だけを返し、説明は付けないこと。"
+                            "聞き取れなければ空で返してください。"
+                        ),
+                    },
+                    {
+                        "type": "input_audio",
+                        "input_audio": {
+                            "data": base64.b64encode(wav).decode("ascii"),
+                            "format": "wav",
+                        },
+                    },
+                ],
+            }
+        ],
+        "max_tokens": 200,
+    }
+    try:
+        result = _post_json(config, "/chat/completions", payload, timeout=timeout)
+        return str(result["choices"][0]["message"]["content"]).strip()
     except Exception as exc:
         print(f"[pal-nurse] transcription failed: {exc}", flush=True)
         return None

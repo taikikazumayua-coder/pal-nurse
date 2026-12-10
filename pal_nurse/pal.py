@@ -122,9 +122,12 @@ class PalmimoPal:
 
         self._llm = LlmConfig()
         if not self._llm.configured:
-            raise RuntimeError(
-                "No LLM API key: set OPENAI_API_KEY (or PAL_NURSE_API_KEY) "
-                "in the Portal environment screen before starting pal-nurse."
+            print(
+                "[pal-nurse] No LLM API key set: expression classification "
+                "and transcription are disabled; body and voice still work. "
+                "Set SAKANA_API_KEY in the Portal environment screen to "
+                "enable the senses.",
+                flush=True,
             )
         driver = None
         for attempt in range(3):
@@ -200,17 +203,18 @@ class PalmimoPal:
         from pal_nurse import llm
 
         expression: str | None = None
-        try:
-            ok, frame = self._camera.read()
-        except Exception as exc:
-            print(f"[pal-nurse] camera read failed: {exc}", flush=True)
-            ok, frame = False, None
-        if ok:
-            jpeg = _frame_to_jpeg(frame)
-            if jpeg is not None:
-                category = llm.classify_expression(self._llm, jpeg)
-                if category and category != "NONE":
-                    expression = category
+        if self._llm.configured:
+            try:
+                ok, frame = self._camera.read()
+            except Exception as exc:
+                print(f"[pal-nurse] camera read failed: {exc}", flush=True)
+                ok, frame = False, None
+            if ok:
+                jpeg = _frame_to_jpeg(frame)
+                if jpeg is not None:
+                    category = llm.classify_expression(self._llm, jpeg)
+                    if category and category != "NONE":
+                        expression = category
 
         reply_text: str | None = None
         responded = True  # A capture failure must not read as "no response".
@@ -219,7 +223,7 @@ class PalmimoPal:
         except Exception as exc:
             print(f"[pal-nurse] mic record failed: {exc}", flush=True)
             wav = None
-        if wav:
+        if wav and self._llm.configured:
             text = llm.transcribe(self._llm, wav)
             if text is not None:
                 reply_text = text or None

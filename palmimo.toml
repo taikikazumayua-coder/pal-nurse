@@ -8,20 +8,21 @@ command = ["pal-nurse", "--interval", "{interval}", "{hardware}"]
 
 devices = ["motor_display", "camera", "audio"]
 
-[env.OPENAI_API_KEY]
-description = "API key for the model that classifies facial expressions and transcribes the patient's replies. Any OpenAI-compatible endpoint works; see PAL_NURSE_API_BASE."
+[env.SAKANA_API_KEY]
+required = false
+description = "Sakana AI API key: drives facial-expression classification via NAMAZU (image input supported). Optional: without a key the body and voice work but the senses stay off."
 
 [env.PAL_NURSE_API_BASE]
 required = false
-description = "Base URL of an OpenAI-compatible API (default https://api.openai.com/v1). Set this to use a different provider or a self-hosted model."
+description = "Base URL of an OpenAI-compatible API (default https://api.sakana.ai/v1). Set this to use a different provider or a self-hosted model."
 
 [env.PAL_NURSE_VLM_MODEL]
 required = false
-description = "Vision model for facial-expression classification (default gpt-4o-mini). It returns a category only, never a medical reading."
+description = "Vision model for facial-expression classification (default sakana-namazu). It returns a category only, never a medical reading."
 
 [env.PAL_NURSE_STT_MODEL]
 required = false
-description = "Speech-to-text model for the patient's replies (default whisper-1)."
+description = "Speech-to-text model for the patient's replies (default whisper-1). NAMAZU takes no audio input: with the Sakana endpoint, set this empty and transcription stays off."
 
 [params.interval]
 type = "int"
